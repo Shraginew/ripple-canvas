@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Ripple Canvas</title>
+<style>
+  :root {
+    --bg: #0a0a12;
+    --panel: rgba(20, 20, 32, 0.72);
+    --stroke: rgba(255, 255, 255, 0.10);
+    --text: #e8e8f0;
+    --muted: #9a9ab0;
+    --accent: #7cf;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    -webkit-user-select: none; user-select: none;
+    touch-action: none;
+  }
+  canvas { display: block; position: fixed; inset: 0; cursor: crosshair; }
+
+  /* ---- Control panel ---- */
+  #panel {
+    position: fixed; top: 16px; left: 16px;
+    width: 244px;
+    background: var(--panel);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid var(--stroke);
+    border-radius: 16px;
+    padding: 16px 16px 14px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+    transition: transform .32s cubic-bezier(.2,.9,.3,1), opacity .32s;
+    z-index: 10;
+  }
+  #panel.collapsed { transform: translateX(calc(-100% - 24px)); opacity: 0; }
+
+  h1 {
+    font-size: 15px; font-weight: 650; letter-spacing: .3px;
+    display: flex; align-items: center; gap: 8px; margin-bottom: 2px;
+  }
+  h1 .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:.5;transform:scale(.85)} 50%{opacity:1;transform:scale(1.15)} }
+  .sub { font-size: 11px; color: var(--muted); margin-bottom: 14px; }
+
+  .ctrl { margin-bottom: 13px; }
+  .ctrl label {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 12px; color: var(--muted); margin-bottom: 6px;
+  }
+  .ctrl label b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 4px; border-radius: 4px;
+    background: rgba(255,255,255,0.14);
+    outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: var(--text); cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0,0,0,.5);
+    transition: transform .1s;
+  }
+  input[type=range]::-webkit-slider-thumb:active { transform: scale(1.25); }
+  input[type=range]::-moz-range-thumb {
+    width: 16px; height: 16px; border: none; border-radius: 50%;
+    background: var(--text); cursor: pointer;
+  }
+
+  /* palette swatches */
+  .palettes { display: flex; gap: 8px; flex-wrap: wrap; }
+  .swatch {
+    width: 42px; height: 26px; border-radius: 8px; cursor: pointer;
+    border: 2px solid transparent; transition: transform .12s, border-color .12s;
+  }
+  .swatch:hover { transform: translateY(-2px); }
+  .swatch.active { border-color: var(--text); }
+
+  /* buttons row */
+  .row { display: flex; gap: 8px; margin-top: 4px; }
+  button.act {
+    flex: 1; padding: 9px 8px; font-size: 12px; font-weight: 600;
+    color: var(--text); background: rgba(255,255,255,0.07);
+    border: 1px solid var(--stroke); border-radius: 10px; cursor: pointer;
+    transition: background .14s, transform .1s;
+  }
+  button.act:hover { background: rgba(255,255,255,0.14); }
+  button.act:active { transform: scale(.96); }
+
+  /* toggle panel handle */
+  #toggle {
+    position: fixed; top: 16px; left: 16px; z-index: 11;
+    width: 40px; height: 40px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--stroke);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    color: var(--text); font-size: 18px; cursor: pointer;
+    display: none; align-items: center; justify-content: center;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  }
+  #panel.collapsed ~ #toggle { display: flex; }
+
+  #hint {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    font-size: 13px; color: var(--muted); letter-spacing: .3px;
+    background: var(--panel); padding: 8px 16px; border-radius: 20px;
+    border: 1px solid var(--stroke); z-index: 9;
+    transition: opacity .6s; pointer-events: none;
+  }
+  #hint.gone { opacity: 0; }
+  #hint b { color: var(--text); }
+
+  .kbd { font-size: 10.5px; color: var(--muted); margin-top: 12px; line-height: 1.7; }
+  .kbd span { color: var(--text); background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="panel">
+  <h1><span class="dot"></span> Ripple Canvas</h1>
+  <div class="sub">Click, drag, or just hover to make waves.</div>
+
+  <div class="ctrl">
+    <label>Palette</label>
+    <div class="palettes" id="palettes"></div>
+  </div>
+
+  <div class="ctrl">
+    <label>Ripple size <b id="sizeV">1.0×</b></label>
+    <input type="range" id="size" min="0.4" max="2.2" step="0.05" value="1" />
+  </div>
+  <div class="ctrl">
+    <label>Wave speed <b id="speedV">1.0×</b></label>
+    <input type="range" id="speed" min="0.3" max="2.5" step="0.05" value="1" />
+  </div>
+  <div class="ctrl">
+    <label>Symmetry <b id="symV">1</b></label>
+    <input type="range" id="sym" min="1" max="12" step="1" value="1" />
+  </div>
+  <div class="ctrl">
+    <label>Fade <b id="fadeV">medium</b></label>
+    <input type="range" id="fade" min="1" max="5" step="1" value="3" />
+  </div>
+
+  <div class="row">
+    <button class="act" id="clear">Clear</button>
+    <button class="act" id="save">Save PNG</button>
+  </div>
+
+  <div class="kbd">
+    <span>Space</span> auto-play &nbsp; <span>C</span> clear &nbsp; <span>H</span> hide panel
+  </div>
+</div>
+<button id="toggle">☰</button>
+
+<div id="hint">Click anywhere to drop a <b>ripple</b></div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, DPR;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // repaint background so a resize doesn't leave transparency
+  ctx.fillStyle = '#0a0a12';
+  ctx.fillRect(0, 0, W, H);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---- Palettes: arrays of hues that ripples cycle through ----
+const PALETTES = [
+  { name: 'Aurora',  cols: ['#3ef', '#4f8', '#a4f', '#48f'] },
+  { name: 'Ember',   cols: ['#f83', '#f4a', '#fd4', '#f36'] },
+  { name: 'Ocean',   cols: ['#0cf', '#08f', '#3fd', '#5af'] },
+  { name: 'Neon',    cols: ['#f0f', '#0ff', '#ff0', '#4f4'] },
+  { name: 'Mono',    cols: ['#fff', '#bbc', '#89a', '#dde'] },
+];
+let paletteIdx = 0;
+
+const params = {
+  size: 1, speed: 1, sym: 1, fade: 3,
+};
+
+// ---- Ripple objects ----
+const ripples = [];
+function addRipple(x, y, col) {
+  ripples.push({
+    x, y,
+    r: 0,
+    max: (80 + Math.random() * 120) * params.size,
+    col: col || PALETTES[paletteIdx].cols[Math.floor(Math.random() * PALETTES[paletteIdx].cols.length)],
+    life: 1,
+    width: 2 + Math.random() * 2,
+    born: performance.now(),
+  });
+}
+
+// symmetry: mirror a point around canvas center into `sym` rotations
+function spawnSymmetric(x, y) {
+  const col = PALETTES[paletteIdx].cols[Math.floor(Math.random() * PALETTES[paletteIdx].cols.length)];
+  const n = params.sym;
+  if (n <= 1) { addRipple(x, y, col); return; }
+  const cx = W / 2, cy = H / 2;
+  const dx = x - cx, dy = y - cy;
+  const baseAng = Math.atan2(dy, dx);
+  const dist = Math.hypot(dx, dy);
+  for (let i = 0; i < n; i++) {
+    const a = baseAng + (Math.PI * 2 * i) / n;
+    addRipple(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist, col);
+  }
+}
+
+const FADE_ALPHA = { 1: 0.015, 2: 0.03, 3: 0.055, 4: 0.09, 5: 0.16 };
+
+function frame(now) {
+  // translucent black wash → trails fade over time
+  ctx.fillStyle = 'rgba(10, 10, 18, ' + FADE_ALPHA[params.fade] + ')';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i];
+    r.r += (1.6 * params.speed);
+    r.life = 1 - r.r / r.max;
+    if (r.life <= 0) { ripples.splice(i, 1); continue; }
+
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+    ctx.strokeStyle = hexA(r.col, r.life * 0.9);
+    ctx.lineWidth = r.width * r.life;
+    ctx.stroke();
+
+    // inner glow ring
+    if (r.r > 6) {
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r * 0.7, 0, Math.PI * 2);
+      ctx.strokeStyle = hexA(r.col, r.life * 0.35);
+      ctx.lineWidth = r.width * r.life * 0.6;
+      ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
+  // auto-play mode
+  if (autoplay && now - lastAuto > 320 / params.speed) {
+    lastAuto = now;
+    spawnSymmetric(Math.random() * W, Math.random() * H);
+  }
+
+  requestAnimationFrame(frame);
+}
+
+// hex (#rgb or #rrggbb) + alpha → rgba()
+function hexA(hex, a) {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  const n = parseInt(h, 16);
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
+}
+
+// ---- Interaction ----
+let drawing = false, lastSpawn = 0;
+function pointer(e) {
+  const t = e.touches ? e.touches[0] : e;
+  return { x: t.clientX, y: t.clientY };
+}
+function onDown(e) {
+  drawing = true;
+  const p = pointer(e);
+  spawnSymmetric(p.x, p.y);
+  dismissHint();
+}
+function onMove(e) {
+  const now = performance.now();
+  const p = pointer(e);
+  if (drawing) {
+    if (now - lastSpawn > 40) { spawnSymmetric(p.x, p.y); lastSpawn = now; }
+  } else if (now - lastSpawn > 130) {
+    // gentle hover ripples
+    if (ripples.length < 60) addRipple(p.x, p.y);
+    lastSpawn = now;
+  }
+}
+function onUp() { drawing = false; }
+
+canvas.addEventListener('mousedown', onDown);
+canvas.addEventListener('mousemove', onMove);
+window.addEventListener('mouseup', onUp);
+canvas.addEventListener('touchstart', (e) => { e.preventDefault(); onDown(e); }, { passive: false });
+canvas.addEventListener('touchmove', (e) => { e.preventDefault(); onMove(e); }, { passive: false });
+canvas.addEventListener('touchend', onUp);
+
+// ---- Autoplay ----
+let autoplay = false, lastAuto = 0;
+function toggleAuto() { autoplay = !autoplay; }
+
+// ---- UI wiring ----
+const palWrap = document.getElementById('palettes');
+PALETTES.forEach((p, i) => {
+  const s = document.createElement('div');
+  s.className = 'swatch' + (i === 0 ? ' active' : '');
+  s.title = p.name;
+  s.style.background = `linear-gradient(120deg, ${p.cols.join(',')})`;
+  s.addEventListener('click', () => {
+    paletteIdx = i;
+    document.querySelectorAll('.swatch').forEach(el => el.classList.remove('active'));
+    s.classList.add('active');
+  });
+  palWrap.appendChild(s);
+});
+
+function bind(id, key, fmt) {
+  const el = document.getElementById(id);
+  const out = document.getElementById(id + 'V');
+  const update = () => {
+    params[key] = parseFloat(el.value);
+    out.textContent = fmt(params[key]);
+  };
+  el.addEventListener('input', update);
+  update();
+}
+bind('size', 'size', v => v.toFixed(1) + '×');
+bind('speed', 'speed', v => v.toFixed(1) + '×');
+bind('sym', 'sym', v => String(v));
+bind('fade', 'fade', v => ['', 'long', 'slow', 'medium', 'quick', 'instant'][v]);
+
+document.getElementById('clear').addEventListener('click', clearCanvas);
+document.getElementById('save').addEventListener('click', savePNG);
+
+function clearCanvas() {
+  ripples.length = 0;
+  ctx.fillStyle = '#0a0a12';
+  ctx.fillRect(0, 0, W, H);
+}
+function savePNG() {
+  const a = document.createElement('a');
+  a.download = 'ripple-canvas.png';
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+}
+
+// panel toggle
+const panel = document.getElementById('panel');
+document.getElementById('toggle').addEventListener('click', () => panel.classList.remove('collapsed'));
+
+// keyboard
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); toggleAuto(); }
+  else if (e.key === 'c' || e.key === 'C') clearCanvas();
+  else if (e.key === 'h' || e.key === 'H') panel.classList.toggle('collapsed');
+});
+
+// hint auto-dismiss
+const hint = document.getElementById('hint');
+let hintGone = false;
+function dismissHint() {
+  if (hintGone) return;
+  hintGone = true;
+  hint.classList.add('gone');
+  setTimeout(() => hint.remove(), 700);
+}
+setTimeout(dismissHint, 6000);
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
